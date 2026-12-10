@@ -24,4 +24,6 @@ check-pages 校验纸本打样的 panel 和原档中的文章、版次、引文�
 
 errata 接收 gazette-errata/1 格式的独立纠误通知和编辑复核。只接受与签发档及确切原文相符的通知，不会重写存档。格式字段可在 src/errata.ts 查看。
 
+withdrawal 接收 gazette-withdrawal/1 格式的独立撤回和替换页，也可作为同一文件的 withdrawals、replacements 两栏随 errata 或 exhibit 一并来件。撤回须在截止前实际送达且完整，并须对应签发档中已有的版面引文、同版次，如注明原文还须与原文码点一致；未送达或不完整的撤回只登记，不会释放仍有效的安排。替换页须指向已生效的撤回、不得早于该撤回、由另一组确认，并与撤回坐标一致，同一撤回以较晚确认的替换页为准。check-pages 另报 retained（已印实物保持当时凭证）与 released（未印旧牌释放）；exhibition 与 issue-exhibit 可用 --withdrawals 按同一处理释放路线份额或改用替换页，签发档只追加判断，不改写旧档与旧打样包。
+
 exhibit 使用已验证的打样和媒体文件规划路线。gazette-exhibit/1 路线计划包含 programme、budget 和 routes。路线包含 id、required、pages 及可选 panels，后者逐项列出 page 和必须实际验证的 panel。先处理必需路线，直到整条路线可办才记占用；已选过的文件不重复收费。issue-exhibit、verify-exhibit 和 compare-exhibits 用于签发、复验和比较路线记录。

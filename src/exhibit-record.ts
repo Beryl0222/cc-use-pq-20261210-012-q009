@@ -2,16 +2,28 @@ import { digest, writeNew } from "./archive.js";
 import { fields, identifier, integer, order, rows } from "./catalogue.js";
 import { exhibition } from "./exhibition.js";
 import { jsonInput } from "./inputs.js";
+import { withdrawalDesk, type WithdrawalLedger } from "./withdrawal.js";
 
 export interface ExhibitInput {
   report: string;
   proofs: string;
   assets: string;
   plan: string;
+  /** Optional gazette-withdrawal/1 intake for this report. */
+  withdrawals?: string;
+  /** Optional retained ledger supplied by an errata document. */
+  ledger?: WithdrawalLedger;
 }
 
-function collect(input: ExhibitInput, cutoff: number) {
-  return exhibition(input.report, input.proofs, input.assets, input.plan, cutoff);
+async function ledgerFor(input: ExhibitInput, cutoff: number) {
+  if (input.ledger) return input.ledger;
+  if (input.withdrawals === undefined) return undefined;
+  return withdrawalDesk(input.report, input.withdrawals, cutoff);
+}
+
+async function collect(input: ExhibitInput, cutoff: number) {
+  const ledger = await ledgerFor(input, cutoff);
+  return exhibition(input.report, input.proofs, input.assets, input.plan, cutoff, { ledger });
 }
 
 type Selection = Awaited<ReturnType<typeof collect>>;
@@ -59,7 +71,8 @@ async function load(path: string) {
     throw new Error("invalid exhibit archive");
   }
   const item = fields(document.exhibit, ["book", "programme", "report", "cutoff", "programState",
-    "budget", "consumed", "proof", "selection", "assets", "stops"], "issued exhibit");
+    "budget", "consumed", "proof", "selection", "assets", "stops", "withdrawals", "replacements"],
+    "issued exhibit");
   identifier(item.book, "book");
   identifier(item.programme, "programme");
   fingerprint(item.report, "review");

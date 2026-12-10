@@ -1,6 +1,7 @@
 import { digest, readReport, trace } from "./archive.js";
 import { fields, identifier, integer, order, rows } from "./catalogue.js";
 import { jsonInput } from "./inputs.js";
+import { evaluateWithdrawals } from "./withdrawal.js";
 
 interface Erratum {
   id: string;
@@ -84,7 +85,12 @@ async function currentText(archive: string, manifest: string, article: string, p
 export async function correctionDesk(archive: string, manifest: string, input: string, cutoff: number) {
   const { checksum, report } = await readReport(archive);
   integer(cutoff, "notice cutoff", report.cutoff);
-  const value = fields(await jsonInput(input), ["schema", "report", "reviewers", "notices", "reviews"], "corrections");
+  // Withdrawals and replacement pages travel in the same independent intake but
+  // are decided separately from proofreading notices: a withdrawal or a new
+  // confirmation never rewrites a correction notice and vice versa.
+  const document = await jsonInput(input);
+  const value = fields(document, ["schema", "report", "reviewers", "notices", "reviews",
+    "withdrawals", "replacements"], "corrections");
   if (value.schema !== "gazette-errata/1" || value.report !== checksum) throw new Error("corrections refer to another report");
   const reviewers = rows(value.reviewers, 400, item => identifier(item, "reviewer"));
   const validEditors = new Set(reviewers);
@@ -128,5 +134,7 @@ export async function correctionDesk(archive: string, manifest: string, input: s
   }
   const unknownReviews = reviews.filter(row => !duplicates.has(row.notice))
     .sort((a, b) => order(a.notice, b.notice) || order(a.editor, b.editor) || a.observed - b.observed);
-  return { book: report.book, report: checksum, cutoff, findings, unknownReviews };
+  const withdrawals = await evaluateWithdrawals(report, checksum, value, cutoff,
+    (article, passage) => currentText(archive, manifest, article, passage));
+  return { book: report.book, report: checksum, cutoff, findings, unknownReviews, withdrawals };
 }

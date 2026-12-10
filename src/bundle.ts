@@ -74,7 +74,8 @@ async function checkAsset(root: string, asset: Asset) {
   }
 }
 
-export async function auditBundle(report: string, inventory: string, maximumBytes: number) {
+export async function auditBundle(report: string, inventory: string, maximumBytes: number,
+  extra: readonly string[] = []) {
   integer(maximumBytes, "bundle byte budget", 0, 512 * 1024 * 1024);
   const placements = await desk(report);
   const assets = await assetIndex(inventory);
@@ -85,6 +86,9 @@ export async function auditBundle(report: string, inventory: string, maximumByte
     current.push(item);
     demanded.set(item.medium, current);
   }
+  // Additional media (for example a replacement page confirmed outside the
+  // signed report) must be audited even though no signed placement names them.
+  for (const id of extra) if (!demanded.has(id)) demanded.set(id, []);
   const available = [];
   const deferred = [];
   let bytes = 0;

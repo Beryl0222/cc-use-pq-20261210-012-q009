@@ -3,6 +3,7 @@ import { fields, identifier, integer, order, rows } from "./catalogue.js";
 import { checkPages } from "./page-proof.js";
 import { auditBundle } from "./bundle.js";
 import { jsonInput } from "./inputs.js";
+import type { ReplacementRef, WithdrawalLedger } from "./withdrawal.js";
 
 interface Route {
   id: string;
@@ -57,14 +58,47 @@ function context(audit: Audit, assets: Assets) {
   return { verified, deferred, pages };
 }
 
-export async function exhibition(report: string, proofs: string, inventory: string, plan: string, cutoff: number) {
+export interface ExhibitOptions {
+  /** Evaluated withdrawal/replacement records for this signed report. */
+  ledger?: WithdrawalLedger;
+}
+
+function replacements(ledger: WithdrawalLedger | undefined) {
+  const byPage = new Map<number, ReplacementRef[]>();
+  for (const hold of ledger?.holds ?? []) {
+    if (!hold.replacement) continue;
+    const list = byPage.get(hold.replacement.page) ?? [];
+    list.push(hold.replacement);
+    byPage.set(hold.replacement.page, list);
+  }
+  return byPage;
+}
+
+export async function exhibition(report: string, proofs: string, inventory: string, plan: string, cutoff: number,
+  options: ExhibitOptions = {}) {
   const { programme, budget, routes } = await request(plan);
   const [issued, audit, assets] = await Promise.all([
-    readReport(report), checkPages(report, proofs, cutoff), auditBundle(report, inventory, 512 * 1024 * 1024),
+    readReport(report), checkPages(report, proofs, cutoff, { ledger: options.ledger }),
+    auditBundle(report, inventory, 512 * 1024 * 1024, [
+      ...new Set((options.ledger?.holds ?? []).flatMap(row => row.replacement ? [row.replacement.medium] : [])),
+    ]),
   ]);
   const { verified, deferred, pages } = context(audit, assets);
   if (audit.report !== issued.checksum || assets.report !== issued.checksum || audit.cutoff !== cutoff) {
     throw new Error("edition report changed during preparation");
+  }
+  // A replacement page is only usable when its panel is visible on that page
+  // and its medium passed the asset audit.  Retained plates are excluded from
+  // the page panel list by checkPages, so a withdrawn panel cannot be reused.
+  for (const [page, list] of replacements(options.ledger)) {
+    const panels = pages.get(page) ?? [];
+    for (const item of list) {
+      if (!verified.has(item.medium)) continue;
+      if (panels.some(row => row.panel === item.panel)) continue;
+      panels.push({ article: "", revision: 0, passage: "", from: 0, to: 0, page,
+        panel: item.panel, medium: item.medium, checkedAt: item.at, replacement: item.id });
+      if (!pages.has(page)) pages.set(page, panels);
+    }
   }
   const selected = new Set<string>();
   let remaining = budget;
@@ -103,5 +137,8 @@ export async function exhibition(report: string, proofs: string, inventory: stri
   const programState = stops.every(stop => stop.approved || !stop.required) ? "ready" : "required_route_pending";
   return { book: issued.report.book, programme, report: issued.checksum, cutoff, programState, budget,
     consumed: budget - remaining, proof: audit.proofChecksum, selection: [...selected].sort(order),
-    assets: digest(assets), stops };
+    assets: digest(assets), stops,
+    ...(options.ledger === undefined ? {} : {
+      withdrawals: options.ledger.withdrawals, replacements: options.ledger.replacements }),
+  };
 }

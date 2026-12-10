@@ -2,9 +2,10 @@ import { digest, readReport } from "./archive.js";
 import { fields, identifier, integer, order, rows } from "./catalogue.js";
 import { splitReport } from "./copydesk.js";
 import { jsonInput } from "./inputs.js";
+import { holdKey, withdrawalDesk, type WithdrawalLedger } from "./withdrawal.js";
 
 type Placement = ReturnType<typeof splitReport>["placements"][number];
-interface Proof {
+export interface Proof {
   article: string;
   revision: number;
   passage: string;
@@ -14,6 +15,8 @@ interface Proof {
   panel: string;
   medium: string;
   checkedAt: number;
+  /** Set on a synthetic panel supplied by a confirmed replacement page. */
+  replacement?: string;
 }
 
 function readProof(raw: unknown): Proof {
@@ -50,7 +53,7 @@ async function packet(path: string) {
 }
 
 type Assessment = "verified" | "unknown_citation" | "before_signoff" | "out_of_date" |
-  "wrong_medium" | "competing_positions" | "panel_reused";
+  "wrong_medium" | "competing_positions" | "panel_reused" | "withdrawn" | "printed_retained";
 interface Outcome {
   code: Assessment;
   proof: Proof;
@@ -101,20 +104,51 @@ function assign(candidates: Outcome[]) {
   return candidates.filter(row => !repeat.has(row));
 }
 
-export async function checkPages(archive: string, input: string, at: number) {
+export interface PageOptions {
+  archive?: string;
+  manifest?: string;
+  /** The same withdrawal intake that accompanied these proofs, if any. */
+  intake?: string;
+  /** Rows already evaluated by the caller (for example from gazette-errata). */
+  ledger?: WithdrawalLedger;
+}
+
+export async function checkPages(archive: string, input: string, at: number, options: PageOptions = {}) {
   const [issued, proof] = await Promise.all([readReport(archive), packet(input)]);
   integer(at, "proof cutoff", issued.report.cutoff);
   if (proof.report !== issued.checksum || proof.book !== issued.report.book) throw new Error("proofs refer to a different edition report");
+  const ledger = options.ledger ?? (options.intake === undefined ? undefined
+    : await withdrawalDesk(archive, options.intake, at, options.manifest));
   const desk = splitReport(issued.report);
+  const retained = new Map((ledger?.holds ?? []).map(row => [holdKey(row.citation), row]));
   const expected = new Map(desk.placements.map(row => [citationId(row), row]));
   const visible = proof.proofs.filter(row => row.checkedAt <= at);
   const audit = assign(visible.map(row => ({ code: initial(row, expected.get(citationId(row)), issued.report.cutoff), proof: row })));
+  // A printed physical plate keeps the credential it had when it was printed:
+  // its audit stays verified, even when a later withdrawal releases the plate
+  // from being scheduled onward.  Only an unprinted (or as yet unverified)
+  // plate is released, and the retraction is reported separately so callers
+  // can tell the two apart without consulting the current publication alone.
+  const retainedProofs: Proof[] = [];
+  const withdrawn = new Set<string>();
+  for (const row of audit) {
+    const hold = retained.get(citationId(row.proof));
+    if (!hold) continue;
+    retainedProofs.push(row.proof);
+    if (row.code === "verified") row.code = "printed_retained";
+    else withdrawn.add(citationId(row.proof));
+  }
   const confirmed = new Set(audit.filter(row => row.code === "verified").map(row => citationId(row.proof)));
-  const missing = desk.placements.filter(row => !confirmed.has(citationId(row)));
+  // A retracted placement is no longer owed a panel: it is held for
+  // withdrawal handling, not listed as missing publication work.
+  const missing = desk.placements.filter(row => !confirmed.has(citationId(row)) && !retained.has(citationId(row)));
   const pages = grouped(audit.filter(row => row.code === "verified"), row => String(row.proof.page));
   return {
     book: proof.book, report: issued.checksum, proofChecksum: digest(proof), cutoff: at,
     audit, missing, editingPending: desk.queue,
+    ...(ledger === undefined ? {} : { withdrawals: ledger }),
+    retained: retainedProofs.sort(orderProofs).map(row => citationId(row)),
+    released: [...withdrawn].sort(order),
     pages: [...pages.values()].map(rows => ({
       page: rows[0].proof.page, panels: rows.map(row => row.proof),
     })),

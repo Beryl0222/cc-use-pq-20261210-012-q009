@@ -7,16 +7,18 @@ import { correctionDesk } from "./errata.js";
 import { compareExhibits, issueExhibit, verifyExhibit } from "./exhibit-record.js";
 import { exhibition } from "./exhibition.js";
 import { checkPages } from "./page-proof.js";
+import { withdrawalDesk } from "./withdrawal.js";
 import { identifier } from "./catalogue.js";
 import { minute } from "./edition.js";
 
 const catalogue = ["manifest", "catalogue", "width"];
 const commands: Record<string, string[]> = {
-  "issue-exhibit": ["report", "proofs", "assets", "plan", "cutoff", "output"],
-  "verify-exhibit": ["report", "proofs", "assets", "plan", "exhibit"],
+  "issue-exhibit": ["report", "proofs", "assets", "plan", "cutoff", "output", "withdrawals"],
+  "verify-exhibit": ["report", "proofs", "assets", "plan", "exhibit", "withdrawals"],
   "compare-exhibits": ["before", "after"],
-  errata: ["report", "manifest", "notices", "cutoff"], exhibit: ["report", "proofs", "assets", "plan", "cutoff"],
-  "check-pages": ["report", "proofs", "cutoff"], desk: ["report", "article"], explain: ["before", "after"],
+  withdrawal: ["report", "manifest", "withdrawals", "cutoff"],
+  errata: ["report", "manifest", "notices", "cutoff"], exhibit: ["report", "proofs", "assets", "plan", "cutoff", "withdrawals"],
+  "check-pages": ["report", "proofs", "cutoff", "manifest", "withdrawals"], desk: ["report", "article"], explain: ["before", "after"],
   bundle: ["report", "assets", "budget", "output"], "verify-bundle": ["report", "assets", "bundle"],
   preview: [...catalogue, "cutoff"], issue: [...catalogue, "cutoff", "output"],
   verify: [...catalogue, "report"], trace: ["report", "manifest", "article"], compare: ["before", "after"],
@@ -43,15 +45,21 @@ async function main(argv: string[]) {
   };
   if (command === "compare-exhibits") return compareExhibits(get("before"), get("after"));
   if (["exhibit", "issue-exhibit", "verify-exhibit"].includes(command)) {
-    const inputs = { report: get("report"), proofs: get("proofs"), assets: get("assets"), plan: get("plan") };
+    const inputs = { report: get("report"), proofs: get("proofs"), assets: get("assets"), plan: get("plan"),
+      ...(parsed.values.withdrawals === undefined ? {} : { withdrawals: parsed.values.withdrawals }) };
     if (command === "verify-exhibit") return verifyExhibit(inputs, get("exhibit"));
     const cutoff = minute(get("cutoff"), "cutoff");
     if (command === "issue-exhibit") return issueExhibit(inputs, cutoff, get("output"));
-    return exhibition(inputs.report, inputs.proofs, inputs.assets, inputs.plan, cutoff);
+    return exhibition(inputs.report, inputs.proofs, inputs.assets, inputs.plan, cutoff,
+      { ...(inputs.withdrawals === undefined ? {} : { ledger: await withdrawalDesk(inputs.report, inputs.withdrawals, cutoff) }) });
   }
+  if (command === "withdrawal") return withdrawalDesk(get("report"), get("withdrawals"),
+    minute(get("cutoff"), "cutoff"), parsed.values.manifest);
   if (command === "errata") return correctionDesk(get("report"), get("manifest"),
     get("notices"), minute(get("cutoff"), "cutoff"));
-  if (command === "check-pages") return checkPages(get("report"), get("proofs"), minute(get("cutoff"), "cutoff"));
+  if (command === "check-pages") return checkPages(get("report"), get("proofs"), minute(get("cutoff"), "cutoff"),
+    { ...(parsed.values.manifest === undefined ? {} : { manifest: parsed.values.manifest }),
+      ...(parsed.values.withdrawals === undefined ? {} : { intake: parsed.values.withdrawals }) });
   if (command === "bundle") {
     const limit = minute(get("budget"), "byte budget");
     return parsed.values.output
